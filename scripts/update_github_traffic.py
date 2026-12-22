@@ -42,14 +42,25 @@ PYPI_PACKAGES = [
 ]
 
 HF_AUTHOR = "slmagents"
-GITHUB_USERS_TO_SCAN = ["SuryaprakashCV"]
-UPSTREAM_TRAFFIC_URL = (
-    "https://raw.githubusercontent.com/t00114218-stack/SLMAgents/traffic-data/traffic_history.json"
-)
+GITHUB_USERS_TO_SCAN = ["SuryaprakashCV", "t00114218-stack"]
+REMOTE_TRAFFIC_URLS = [
+    "https://raw.githubusercontent.com/t00114218-stack/SLMAgents/traffic-data/traffic_history.json",
+    "https://raw.githubusercontent.com/SuryaprakashCV/SLMAgents/traffic-data/traffic_history.json",
+]
 PUBLIC_RELEASE_REPOS = [
     "t00114218-stack/SLMAgents",
     "SuryaprakashCV/SLMAgents",
 ]
+BASE_REPO_ABOUT = (
+    "Run 27 autonomous local AI agents 100% offline on standard CPUs "
+    "(0 GPU, $0 API cost) — llama.cpp GGUF, INT4/INT8 ONNX, HSPNet CPU RAG, Text-to-SQL & MCP server."
+)
+
+
+def is_slm_repo(full_name: str) -> bool:
+    """Keep strictly SLMAgents / SLM ecosystem repositories (exclude unrelated repos like clearnlp or GATE plugins)."""
+    repo_short = str(full_name or "").split("/")[-1].lower()
+    return "slm" in repo_short
 
 
 def http_get_json(url: str, headers: Optional[Dict[str, str]] = None, timeout: int = 20) -> Any:
@@ -193,12 +204,15 @@ def main() -> int:
     parser.add_argument("--out-dir", default=".")
     args = parser.parse_args()
 
-    token = (
+    primary_token = (
         os.environ.get("TRAFFIC_PAT")
         or os.environ.get("GH_TOKEN")
         or os.environ.get("GITHUB_TOKEN")
         or ""
     ).strip()
+    secondary_token = (os.environ.get("SURYAPRAKASH_PAT") or "").strip()
+    tokens = [t for t in [primary_token, secondary_token] if t]
+    token = primary_token or secondary_token
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -228,49 +242,68 @@ def main() -> int:
     hf_all_time = sum(int(m["downloads_all_time"]) for m in hf_models)
     hf_30d = sum(int(m["downloads_30d"]) for m in hf_models)
 
-    # 3. Cumulative GitHub Clones + Release Asset Downloads
-    repo_daily_clones: Dict[str, Dict[str, Dict[str, int]]] = dict(history.get("repo_daily_clones") or {})
+    # 3. Cumulative GitHub Clones + Release Asset Downloads (strictly SLM-related repos only)
+    repo_daily_clones: Dict[str, Dict[str, Dict[str, int]]] = {
+        rn: dm for rn, dm in (history.get("repo_daily_clones") or {}).items() if is_slm_repo(rn)
+    }
     # Migrate legacy single-repo `daily_clones` if present
-    if history.get("daily_clones") and history.get("repo") and history["repo"] not in repo_daily_clones:
+    if (
+        history.get("daily_clones")
+        and history.get("repo")
+        and is_slm_repo(history["repo"])
+        and history["repo"] not in repo_daily_clones
+    ):
         repo_daily_clones[history["repo"]] = merge_daily_dict({}, history["daily_clones"])
 
-    # Merge upstream t00114218-stack/SLMAgents cumulative traffic-data if reachable
-    try:
-        upstream_hist = http_get_json(UPSTREAM_TRAFFIC_URL, timeout=12)
-        if isinstance(upstream_hist, dict) and upstream_hist.get("daily_clones"):
-            up_repo = str(upstream_hist.get("repo") or "t00114218-stack/SLMAgents")
-            repo_daily_clones[up_repo] = merge_daily_dict(
-                repo_daily_clones.get(up_repo) or {}, upstream_hist["daily_clones"]
-            )
-    except Exception:
-        pass
+    # Merge cumulative traffic-data from both primary & mirror repos if reachable
+    for t_url in REMOTE_TRAFFIC_URLS:
+        try:
+            remote_hist = http_get_json(t_url, timeout=12)
+            if isinstance(remote_hist, dict):
+                if isinstance(remote_hist.get("repo_daily_clones"), dict):
+                    for r_name, d_map in remote_hist["repo_daily_clones"].items():
+                        if is_slm_repo(r_name) and isinstance(d_map, dict):
+                            repo_daily_clones[r_name] = merge_daily_dict(
+                                repo_daily_clones.get(r_name) or {}, d_map
+                            )
+                if remote_hist.get("daily_clones"):
+                    up_repo = str(remote_hist.get("repo") or "t00114218-stack/SLMAgents")
+                    if is_slm_repo(up_repo):
+                        repo_daily_clones[up_repo] = merge_daily_dict(
+                            repo_daily_clones.get(up_repo) or {}, remote_hist["daily_clones"]
+                        )
+        except Exception:
+            pass
 
-    candidate_repos = set(PUBLIC_RELEASE_REPOS)
-    candidate_repos.add(args.repo)
+    candidate_repos = {r for r in PUBLIC_RELEASE_REPOS if is_slm_repo(r)}
+    if is_slm_repo(args.repo):
+        candidate_repos.add(args.repo)
     for owner in GITHUB_USERS_TO_SCAN:
         try:
             repos_resp = gh_get(f"/users/{owner}/repos?per_page=100", token=token)
             for r in repos_resp or []:
                 fn = r.get("full_name")
-                if fn:
+                if fn and is_slm_repo(str(fn)):
                     candidate_repos.add(str(fn))
         except Exception:
             pass
 
-    # Fetch 14-day clones for every repo our token has push access to (idempotent daily merge)
-    if token:
+    # Fetch 14-day clones for every repo across all provided tokens (t00114218-stack + SuryaprakashCV)
+    for tok in tokens:
         for repo_name in sorted(candidate_repos):
             try:
-                c_resp = gh_get(f"/repos/{repo_name}/traffic/clones", token=token)
+                c_resp = gh_get(f"/repos/{repo_name}/traffic/clones", token=tok)
                 repo_daily_clones[repo_name] = merge_daily(
                     repo_daily_clones.get(repo_name) or {}, c_resp.get("clones") or []
                 )
             except Exception:
-                # Token may not have push access to external/upstream org repos; keep stored history
+                # Token may belong to the other GitHub account; try next token or keep stored history
                 pass
 
-    # Fetch release asset download counts across all candidate repos
-    repo_release_downloads: Dict[str, int] = dict(history.get("repo_release_downloads") or {})
+    # Fetch release asset download counts across all SLM candidate repos
+    repo_release_downloads: Dict[str, int] = {
+        rn: int(v) for rn, v in (history.get("repo_release_downloads") or {}).items() if is_slm_repo(rn)
+    }
     for repo_name in sorted(candidate_repos):
         try:
             rels = gh_get(f"/repos/{repo_name}/releases?per_page=100", token=token)
@@ -381,6 +414,28 @@ def main() -> int:
     json_path.write_text(json.dumps(output_data, indent=2) + "\n", encoding="utf-8")
     badge_path.write_text(json.dumps(badge_payload, indent=2) + "\n", encoding="utf-8")
     md_path.write_text(render_markdown(output_data), encoding="utf-8")
+
+    # Best-effort update of repository About description so unified downloads show at top-right sidebar too
+    if token:
+        about_text = f"📥 {unified_total:,} Downloads (PyPI, HF & Git · Daily) · {BASE_REPO_ABOUT}"
+        try:
+            body = json.dumps({"description": about_text}).encode("utf-8")
+            req = urllib.request.Request(
+                f"https://api.github.com/repos/{args.repo}",
+                data=body,
+                method="PATCH",
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "User-Agent": "SLMAgents-Daily-Downloads-Tracker/2.1",
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=15):
+                pass
+        except Exception:
+            pass
+
     print(f"Refreshed unified downloads ({now_iso}): total={unified_total:,}")
     return 0
 
