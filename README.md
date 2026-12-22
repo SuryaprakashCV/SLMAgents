@@ -11,7 +11,7 @@ github_repo: t00114218-stack/SLMAgents
 
 # SLMAgents — Autonomous Local AI Agents on Standard CPUs
 
-[![Downloads](https://img.shields.io/badge/Downloads-9.4k%2B%20PyPI%20%26%20HF-059669?style=flat-square)](https://www.slmagents.ai/#ecosystem-spotlight)
+[![Downloads](https://img.shields.io/endpoint?style=flat-square&cacheSeconds=3600&url=https%3A%2F%2Fraw.githubusercontent.com%2FSuryaprakashCV%2FSLMAgents%2Ftraffic-data%2Fbadge_downloads.json)](https://www.slmagents.ai/#ecosystem-spotlight)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](./LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![Pure CPU](https://img.shields.io/badge/Hardware-Pure%20CPU%20(0%20GPU)-09090b?style=flat-square)](#pure-cpu-ram-profiles)
@@ -30,9 +30,9 @@ github_repo: t00114218-stack/SLMAgents
 ### Option 1: One-Click Native OS Installers *(No Python Setup Required)*
 Download the standalone app + `./slm` CLI for **macOS (`.dmg`)**, **Windows (`.exe`)**, or **Linux (`.AppImage`)** from [www.slmagents.ai/#os-installers](https://www.slmagents.ai/#os-installers) or the [GitHub Releases](https://github.com/t00114218-stack/SLMAgents/releases) page.
 
-### Option 2: Install Individual Agents from PyPI
+### Option 2: Install Individual Agents from PyPI (`v0.2.0`)
 ```bash
-pip install slm-orchestrator slm-rag slm-summarizer slm-cli-agent slm-code-interpreter slm-document-parser slm-db-migration
+pip install slm-sentence-pointer slm-text-to-sql slm-orchestrator slm-rag slm-summarizer slm-cli-agent slm-code-interpreter slm-document-parser slm-db-migration slm-embeddings slm-math
 ```
 
 ### Option 3: Clone & Run the Full 27-Agent Harness (`./slm`)
@@ -121,7 +121,7 @@ cat broken.json | ./slm ask "Extract clean record" --schema '{"type":"object","p
 | **Plane 2** | **Constrained Decoding & Tools** (`runtime/constrained.py`, `tools/`) | JSON Schema → GBNF (`LlamaGrammar`), ONNX Token-Trie `ONNXPrefixEnumMasker`, RFC 8259 JSON repair, semantic `ToolRegistry`, MCP client & stdio server |
 | **Plane 3** | **Context Engineering** (`context/`) | Static-prefix KV-cache `ContextCompiler`, content-addressed `ArtifactStore` (`artifact://<sha12>`), 256-token chunked prefill, `/compact` episodic summarizer |
 | **Plane 4** | **4-Tier Cognitive Memory** (`memory/`) | T1 `TurnBlackboard`, T2 SQLite WAL `SessionMemoryManager`, T3 `HybridVectorFTS` (FTS5 BM25 + dense ONNX embeddings + RRF + INT8 reranker), T4 `ProceduralMemory` (`SLM.md`) |
-| **Plane 5** | **Pure-CPU Compute & Multimodal** (`runtime/`) | P-core/SIMD thread auto-tuner, LRU `MemoryArena` RAM Governor with OOM tier step-down (`8B → 4B → 3B → 0.8B`), `<40ms` `CancellationToken`, `GGUFCPUBackend`, `ONNXCPUBackend`, `CPUWhisperEngine` (STT), `CPUVisionEngine` (RapidOCR + Qwen2-VL) |
+| **Plane 5** | **Pure-CPU Compute & Multimodal** (`runtime/`) | P-core/SIMD thread auto-tuner, LRU `MemoryArena` RAM Governor with OOM tier step-down (`8B → 4B → 3B → 0.8B`), `<40ms` `CancellationToken`, `GGUFCPUBackend`, `ONNXCPUBackend`, `SLM Speech Engine` (STT), `SLM Vision Engine` (OCR + Vision) |
 | **Plane 6** | **Cascade Router & DAG** (`orchestrator/`) | `<35ms` 4-stage `CascadeRouter`, topological `DAGScheduler`, declarative `.slm/skills/*/SKILL.md` loader, 27 standalone `slm_*` specialists |
 | **Plane 7** | **Self-Healing Verifiers** (`verifiers/`) | `StreamDegenerationGuard`, sandboxed Python AST/exec verifier, live read-only SQLite verifier with Levenshtein column auto-suggestions, JSON Schema verifier, `[1]` RAG citation grounder, SymPy verifier, Playwright UI Critic |
 | **Plane 8** | **Governance & HITL** (`governance/`) | `L0_PURE`–`L4_SYSTEM_OR_NET` risk policy, `WorkspaceJail`, POSIX `rlimit` subprocess sandbox, secret/PII scrubber (API keys, HF/PyPI tokens, SSN, Luhn cards), interactive `ApprovalBroker` & `ClarificationBroker` |
@@ -130,11 +130,11 @@ cat broken.json | ./slm ask "Extract clean record" --schema '{"type":"object","p
 
 ### Pure-CPU RAM Profiles
 
-| Profile | Hard RAM Cap | Primary Reasoning Model | Target Hardware |
+| Profile | Hard RAM Cap | Runtime Engine Tier | Target Hardware |
 | :--- | :--- | :--- | :--- |
-| **`lite`** | **2.6 GB** | `qwen3.5-0.8b-onnx` / `qwen2.5-1.5b-onnx` | 8 GB RAM laptops, CI runners, edge VMs |
-| **`balanced`** *(default)* | **4.7 GB** | `qwen3-4b-gguf` (`Q4_K_M`, ~24–26 tok/s CPU) | 16 GB RAM laptops & workstations |
-| **`power`** | **8.2 GB** | `qwen3-8b-gguf` (`Q4_K_M` hybrid thinking) | 24 GB+ RAM multi-core desktops |
+| **`lite`** | **2.6 GB** | **SLM Fast Engine** (`0.8B–1.5B` INT4 ONNX) + **HSPNet** / **SLMAgents-Text2SQL-R1-1.5B** | 8 GB RAM laptops, CI runners, edge VMs |
+| **`balanced`** *(default)* | **4.7 GB** | **SLM Core Engine** (`3B–4B` Quantized CPU, ~24–26 tok/s) + **HSPNet** / **SLMAgents-Text2SQL-R1-1.5B** | 16 GB RAM laptops & workstations |
+| **`power`** | **8.2 GB** | **SLM Power Engine** (`8B` Quantized CPU, hybrid reasoning) + **HSPNet** / **SLMAgents-Text2SQL-R1-1.5B** | 24 GB+ RAM multi-core desktops |
 
 ---
 
@@ -143,10 +143,10 @@ cat broken.json | ./slm ask "Extract clean record" --schema '{"type":"object","p
 | Package | Specialty | Install / Usage |
 | :--- | :--- | :--- |
 | [**`slm_harness`**](./slm_harness) | **10-Plane Pure-CPU Agent Harness (`./slm`)**: Cascade Router, GBNF grammars, `MemoryArena`, Verifiers, MCP & OpenAI `/v1` server | `pip install -e ./slm_harness` |
-| [**`slm_sentence_pointer`**](./slm_sentence_pointer) | **NEW v2.1 · HSPNet Pointer-Offset RAG**: 353 MB INT8 ONNX generation-free CPU RAG with exact verbatim span grounding | [`HF INT8 ONNX`](https://huggingface.co/slmagents/slm-hspnet-sentence-pointer-onnx) |
+| [**`slm_sentence_pointer`**](./slm_sentence_pointer) | **NEW v2.1 · HSPNet Pointer-Offset RAG**: 353 MB INT8 ONNX generation-free CPU RAG with exact verbatim span grounding | `pip install slm-sentence-pointer` |
 | [**`slm_orchestrator`**](./slm_orchestrator) | Autonomous multi-agent router & topological DAG workflow engine | `pip install slm-orchestrator` |
 | [**`slm_rag`**](./slm_rag) | Local CPU RAG engine with hybrid BM25 + dense vectors, context distillation & `[1]` citation grounding | `pip install slm-rag` |
-| [**`slm_text_to_sql`**](./slm_text_to_sql) | Reasoning Text-to-SQL powered by [**`SLMAgents-Text2SQL-R1-1.5B`**](https://huggingface.co/slmagents/SLMAgents-Text2SQL-R1-1.5B) ([GGUF](https://huggingface.co/slmagents/SLMAgents-Text2SQL-R1-1.5B-GGUF) · [MLX](https://huggingface.co/slmagents/SLMAgents-Text2SQL-R1-1.5B-MLX-8bit) · [ONNX](https://huggingface.co/slmagents/SLMAgents-Text2SQL-R1-1.5B-ONNX)) | `pip install -e ./slm_text_to_sql` |
+| [**`slm_text_to_sql`**](./slm_text_to_sql) | Reasoning Text-to-SQL powered by [**`SLMAgents-Text2SQL-R1-1.5B`**](https://huggingface.co/slmagents/SLMAgents-Text2SQL-R1-1.5B) ([GGUF](https://huggingface.co/slmagents/SLMAgents-Text2SQL-R1-1.5B-GGUF) · [MLX](https://huggingface.co/slmagents/SLMAgents-Text2SQL-R1-1.5B-MLX-8bit) · [ONNX](https://huggingface.co/slmagents/SLMAgents-Text2SQL-R1-1.5B-ONNX)) | `pip install slm-text-to-sql` |
 | [**`slm_summarizer`**](./slm_summarizer) | Single-pass & Map-Reduce hierarchical document summarization | `pip install slm-summarizer` |
 | [**`slm_cli_agent`**](./slm_cli_agent) | Natural-language to safe shell command translator with destructive-command blocklist | `pip install slm-cli-agent` |
 | [**`slm_code_interpreter`**](./slm_code_interpreter) | Sandboxed Python code generation, execution & traceback self-repair | `pip install slm-code-interpreter` |
@@ -156,16 +156,16 @@ cat broken.json | ./slm ask "Extract clean record" --schema '{"type":"object","p
 | [**`slm_json_cleaner`**](./slm_json_cleaner) | Quote-aware malformed JSON & LLM output repair to strict schemas | `pip install -e ./slm_json_cleaner` |
 | [**`slm_vision_parser`**](./slm_vision_parser) | Local OCR (RapidOCR) & vision analysis for screenshots, receipts & diagrams | `pip install -e ./slm_vision_parser` |
 | [**`slm_data`**](./slm_data) | Multi-format CSV/TSV/Excel/Parquet/JSON statistical analyst & query runner | `pip install -e ./slm_data` |
-| [**`slm_math`**](./slm_math) | Exact symbolic algebra, calculus & arithmetic verification via SymPy | `pip install -e ./slm_math` |
+| [**`slm_math`**](./slm_math) | Exact symbolic algebra, calculus & arithmetic verification via SymPy | `pip install slm-math` |
 | [**`slm_security`**](./slm_security) | PII/secret redactor (Luhn cards, API/HF/PyPI/AWS keys) & injection auditor | `pip install -e ./slm_security` |
-| [**`slm_embeddings`**](./slm_embeddings) | Fast batched 384-d quantized ONNX embeddings & cosine similarity server | `pip install -e ./slm_embeddings` |
+| [**`slm_embeddings`**](./slm_embeddings) | Fast batched 384-d quantized ONNX embeddings & cosine similarity server | `pip install slm-embeddings` |
 | [**`slm_pdf`**](./slm_pdf) | Local PDF extraction & grounded document Q&A | `pip install -e ./slm_pdf` |
 | [**`slm_pkb`**](./slm_pkb) | Obsidian/Markdown vault indexer with neural semantic backlink discovery | `pip install -e ./slm_pkb` |
 | [**`slm_memory`**](./slm_memory) | Isolated SQLite WAL entity, preference & multi-turn session memory store | `pip install -e ./slm_memory` |
 | [**`slm_task_planner`**](./slm_task_planner) | Goal decomposition into ordered multi-agent task DAGs | `pip install -e ./slm_task_planner` |
 | [**`slm_email`**](./slm_email) | PII-scrubbed email triage, spam/phishing detection, action extraction & drafting | `pip install -e ./slm_email` |
 | [**`slm_meeting`**](./slm_meeting) | Speaker-attributed transcript distillation into Markdown action/decision tables | `pip install -e ./slm_meeting` |
-| [**`slm_voice`**](./slm_voice) | Local Whisper ONNX speech-to-text & voice command pipeline | `pip install -e ./slm_voice` |
+| [**`slm_voice`**](./slm_voice) | Local quantized ONNX speech-to-text & voice command pipeline | `pip install -e ./slm_voice` |
 | [**`slm_translation`**](./slm_translation) | Offline multilingual translation across global & Indian languages | `pip install -e ./slm_translation` |
 | [**`slm_web_agent`**](./slm_web_agent) | Headless Playwright browser automation & interactive DOM extraction | `pip install -e ./slm_web_agent` |
 | [**`slm_web_scraper`**](./slm_web_scraper) | Noise-filtering HTML cleaner & schema-based structured extractor | `pip install -e ./slm_web_scraper` |
