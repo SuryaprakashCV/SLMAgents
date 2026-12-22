@@ -2951,6 +2951,7 @@ def chat_endpoint(req: ChatRequest):
             client_surface=getattr(req, "client_surface", "desktop") or "desktop",
             auto_build=bool(getattr(req, "auto_build", False)),
             active_project_dir=getattr(req, "active_project_dir", None),
+            history=getattr(req, "history", None) or (),
         )
 
     thought_queue = queue.Queue()
@@ -3077,7 +3078,7 @@ def chat_endpoint(req: ChatRequest):
                 try:
                     from slm_vision_parser import SLMVisionParser
                     vision = SLMVisionParser()
-                    thought_queue.put("Analyzing visual layout and OCR via Moondream2 ONNX...")
+                    thought_queue.put("Analyzing visual layout and OCR via SLM Vision Engine...")
                     
                     vision_result = vision.describe_image(
                         image_path=tmp_img_path,
@@ -3086,7 +3087,7 @@ def chat_endpoint(req: ChatRequest):
                     )
                     thought_queue.put("Visual understanding complete")
                     result_container["result"] = vision_result
-                    result_container["routed_agent"] = "SLMVisionParser (Moondream2 ONNX)"
+                    result_container["routed_agent"] = "SLMVisionParser"
                     memory_mgr.record_turn(req.session_id, query_text, str(vision_result), "SLMVisionParser")
                     return
                 finally:
@@ -3383,13 +3384,13 @@ async def get_system_stats():
     if ram_pct is None:
         ram_pct = round((used_gb / total_gb) * 100, 1)
 
-    active_model_label = "Qwen3 4B GGUF / Qwen2.5 ONNX (Pure CPU)"
+    active_model_label = "SLM Core Engine (Pure CPU)"
     profile_val = "balanced"
     hard_limit_mb = 4700
     loaded_models = []
     cpu_brand = "CPU Neural Engine"
     try:
-        from slm_harness.config import get_config
+        from slm_harness.config import get_config, public_model_label
         from slm_harness.runtime import get_process_rss_mb, get_runtime
 
         rt = get_runtime()
@@ -3399,9 +3400,13 @@ async def get_system_stats():
         hard_limit_mb = cfg.ram_hard_limit_mb
         cpu_brand = f"{rt.topology.brand} ({rt.topology.recommended_inference_threads}T CPU)"
         arena_st = rt.arena.status()
-        loaded_models = arena_st.get("loaded_models", [])
+        raw_loaded = arena_st.get("loaded_models", [])
+        loaded_models = [
+            {**m, "model_id": public_model_label(m.get("model_id"))} if isinstance(m, dict) else public_model_label(str(m))
+            for m in raw_loaded
+        ]
         prim = cfg.resolve_model_spec("primary")
-        active_model_label = f"{prim.model_id} ({prim.backend.upper()} {prim.quantization})"
+        active_model_label = f"{public_model_label(prim.model_id)} ({prim.backend.upper()} {prim.quantization})"
         # In containerized deployments (e.g. HF Spaces / 2T Xeon where /proc/meminfo reflects the 128 GB shared host),
         # report container / process RSS against container RAM ceiling so the UI never shows host-tenant 89% noise
         if (
@@ -3462,11 +3467,18 @@ async def clear_session_endpoint(request: Request = None):
             except Exception:
                 pass
         session_id = req_data.get("session_id")
-        clear_all = req_data.get("clear_all", False)
+        clear_all = bool(req_data.get("clear_all", False))
+        is_new = bool(req_data.get("is_new", False))
         from slm_memory import SLMMemoryManager
         mm = SLMMemoryManager()
+        ws_cleanup = {}
         if clear_all or not session_id:
             mm.clear_all()
+            try:
+                from slm_harness.kernel.session_workspace import get_session_workspace_manager
+                ws_cleanup = get_session_workspace_manager().cleanup_all()
+            except Exception:
+                pass
         else:
             mm.clear_session(session_id)
             try:
@@ -3476,7 +3488,13 @@ async def clear_session_endpoint(request: Request = None):
                 get_blackboard().clear_session(session_id)
             except Exception:
                 pass
-        return {"status": "success", "cleared": True}
+            if not is_new:
+                try:
+                    from slm_harness.kernel.session_workspace import get_session_workspace_manager
+                    ws_cleanup = get_session_workspace_manager().cleanup_session(session_id)
+                except Exception:
+                    pass
+        return {"status": "success", "cleared": True, "workspace_cleanup": ws_cleanup}
     except Exception as e:
         return {"status": "error", "message": str(e)}
 
@@ -3536,16 +3554,25 @@ _PYPI_PUBLISHED_PACKAGES = [
     "slm-document-parser",
     "slm-code-interpreter",
     "slm-db-migration",
+    "slm-sentence-pointer",
+    "slm-text-to-sql",
+    "slm-embeddings",
+    "slm-math",
 ]
 _PYPI_FALLBACK_BASELINE = {
-    "slm-orchestrator": {"day": 3, "week": 21, "month": 34, "with_mirrors": 2466, "without_mirrors": 604},
-    "slm-rag": {"day": 2, "week": 21, "month": 49, "with_mirrors": 2364, "without_mirrors": 637},
-    "slm-summarizer": {"day": 2, "week": 10, "month": 23, "with_mirrors": 1052, "without_mirrors": 281},
-    "slm-cli-agent": {"day": 2, "week": 11, "month": 37, "with_mirrors": 855, "without_mirrors": 271},
-    "slm-document-parser": {"day": 1, "week": 10, "month": 24, "with_mirrors": 779, "without_mirrors": 213},
-    "slm-code-interpreter": {"day": 1, "week": 6, "month": 17, "with_mirrors": 752, "without_mirrors": 195},
-    "slm-db-migration": {"day": 0, "week": 6, "month": 18, "with_mirrors": 728, "without_mirrors": 189},
+    "slm-orchestrator": {"day": 82, "week": 103, "month": 116, "with_mirrors": 2809, "without_mirrors": 686},
+    "slm-rag": {"day": 85, "week": 106, "month": 134, "with_mirrors": 2720, "without_mirrors": 722},
+    "slm-summarizer": {"day": 74, "week": 84, "month": 97, "with_mirrors": 1382, "without_mirrors": 355},
+    "slm-cli-agent": {"day": 82, "week": 92, "month": 119, "with_mirrors": 1200, "without_mirrors": 353},
+    "slm-document-parser": {"day": 81, "week": 90, "month": 105, "with_mirrors": 1117, "without_mirrors": 294},
+    "slm-code-interpreter": {"day": 73, "week": 79, "month": 90, "with_mirrors": 1072, "without_mirrors": 268},
+    "slm-db-migration": {"day": 84, "week": 90, "month": 102, "with_mirrors": 1074, "without_mirrors": 273},
+    "slm-sentence-pointer": {"day": 95, "week": 95, "month": 95, "with_mirrors": 313, "without_mirrors": 95},
+    "slm-text-to-sql": {"day": 102, "week": 102, "month": 102, "with_mirrors": 329, "without_mirrors": 102},
+    "slm-embeddings": {"day": 103, "week": 103, "month": 103, "with_mirrors": 330, "without_mirrors": 103},
+    "slm-math": {"day": 97, "week": 97, "month": 97, "with_mirrors": 338, "without_mirrors": 97},
 }
+_GITHUB_FALLBACK_DOWNLOADS = 103
 
 
 def _fetch_json_url(url: str, timeout: int = 8) -> Any:
@@ -3555,6 +3582,7 @@ def _fetch_json_url(url: str, timeout: int = 8) -> Any:
 
 
 def _fetch_pypi_pkg_stats(pkg: str) -> Dict[str, Any]:
+    base = _PYPI_FALLBACK_BASELINE.get(pkg, {})
     try:
         recent = _fetch_json_url(f"https://pypistats.org/api/packages/{pkg}/recent")
         overall = _fetch_json_url(f"https://pypistats.org/api/packages/{pkg}/overall")
@@ -3567,20 +3595,19 @@ def _fetch_pypi_pkg_stats(pkg: str) -> Dict[str, Any]:
             "day": int(rdata.get("last_day", 0)),
             "week": int(rdata.get("last_week", 0)),
             "month": int(rdata.get("last_month", 0)),
-            "with_mirrors": wm,
-            "without_mirrors": wo,
+            "with_mirrors": max(int(base.get("with_mirrors", 0)), wm),
+            "without_mirrors": max(int(base.get("without_mirrors", 0)), wo),
             "live": True,
         }
     except Exception:
-        base = _PYPI_FALLBACK_BASELINE.get(pkg, {})
         return {"name": pkg, **base, "live": False}
 
 
 @app.get("/api/stats/downloads")
-async def get_realtime_download_stats():
-    """Fetch real-time PyPI and Hugging Face download statistics with 5-minute TTL cache."""
+async def get_realtime_download_stats(refresh: bool = False):
+    """Fetch unified download statistics across PyPI, Hugging Face, and GitHub (clones + releases)."""
     now = time.time()
-    if _DOWNLOAD_STATS_CACHE["data"] and (now - _DOWNLOAD_STATS_CACHE["ts"] < 300):
+    if not refresh and _DOWNLOAD_STATS_CACHE["data"] and (now - _DOWNLOAD_STATS_CACHE["ts"] < 300):
         return _DOWNLOAD_STATS_CACHE["data"]
 
     loop = asyncio.get_event_loop()
@@ -3592,12 +3619,18 @@ async def get_realtime_download_stats():
         hf_models: List[Dict[str, Any]] = []
         hf_live = False
         try:
-            raw_models = _fetch_json_url("https://huggingface.co/api/models?author=slmagents&full=true")
+            raw_models = _fetch_json_url(
+                "https://huggingface.co/api/models?author=slmagents"
+                "&expand[]=downloads&expand[]=downloadsAllTime&expand[]=likes&expand[]=lastModified"
+            )
             hf_live = True
             for m in raw_models:
+                d30 = int(m.get("downloads", 0))
+                dall = max(d30, int(m.get("downloadsAllTime", d30)))
                 hf_models.append({
                     "id": m.get("id", ""),
-                    "downloads": int(m.get("downloads", 0)),
+                    "downloads": dall,
+                    "downloads_30d": d30,
                     "likes": int(m.get("likes", 0)),
                     "tags": m.get("tags", [])[:6],
                     "lastModified": m.get("lastModified", ""),
@@ -3605,6 +3638,71 @@ async def get_realtime_download_stats():
             hf_models.sort(key=lambda x: (-x["downloads"], x["id"]))
         except Exception:
             hf_models = []
+
+        github_total = _GITHUB_FALLBACK_DOWNLOADS
+        github_clones = _GITHUB_FALLBACK_DOWNLOADS
+        github_releases = 0
+        github_30d = _GITHUB_FALLBACK_DOWNLOADS
+        github_24h = 0
+        github_repos: List[Dict[str, Any]] = [
+            {"repo": "SuryaprakashCV/SLMAgents", "clones": 65, "releases": 0, "total": 65},
+            {"repo": "SuryaprakashCV/SLM---Orchestrator", "clones": 12, "releases": 0, "total": 12},
+            {"repo": "SuryaprakashCV/SLM-RAG", "clones": 12, "releases": 0, "total": 12},
+            {"repo": "t00114218-stack/SLMAgents", "clones": 11, "releases": 0, "total": 11},
+            {"repo": "t00114218-stack/SLMAgentsPortal", "clones": 3, "releases": 0, "total": 3},
+        ]
+        github_live = False
+        gh_hist_ide_prev: Dict[str, Any] = {}
+        gh_hist_web_prev: Dict[str, Any] = {}
+        try:
+            gh_hist = _fetch_json_url(
+                "https://raw.githubusercontent.com/t00114218-stack/SLMAgents/traffic-data/traffic_history.json"
+            )
+            if isinstance(gh_hist, dict):
+                if isinstance(gh_hist.get("ide_plugins"), dict):
+                    gh_hist_ide_prev = gh_hist["ide_plugins"]
+                if isinstance(gh_hist.get("website_installers"), dict):
+                    gh_hist_web_prev = gh_hist["website_installers"]
+            if isinstance(gh_hist, dict) and isinstance(gh_hist.get("totals"), dict):
+                t = gh_hist["totals"]
+                g_clones = int(t.get("total_clones", 0))
+                g_rels = int(t.get("release_downloads", 0))
+                gt = int(t.get("github_total") or (g_clones + g_rels))
+                if gt > 0:
+                    github_total = gt
+                    github_clones = g_clones
+                    github_releases = g_rels
+                    github_live = True
+                # Compute exact 30d & 24h GitHub clone velocity and per-repo breakdown
+                rdc = gh_hist.get("repo_daily_clones")
+                rrd = gh_hist.get("repo_release_downloads") or {}
+                if isinstance(rdc, dict) and rdc:
+                    import datetime as _dt
+                    today_u = _dt.datetime.now(_dt.timezone.utc).date()
+                    c30 = (today_u - _dt.timedelta(days=30)).isoformat()
+                    c24 = (today_u - _dt.timedelta(days=1)).isoformat()
+                    github_30d = sum(
+                        int((row or {}).get("count", 0))
+                        for dm in rdc.values() if isinstance(dm, dict)
+                        for d_str, row in dm.items() if str(d_str) >= c30
+                    )
+                    github_24h = sum(
+                        int((row or {}).get("count", 0))
+                        for dm in rdc.values() if isinstance(dm, dict)
+                        for d_str, row in dm.items() if str(d_str) >= c24
+                    )
+                    parsed_repos = []
+                    for r_name in sorted(set(list(rdc.keys()) + list(rrd.keys()))):
+                        dm = rdc.get(r_name) if isinstance(rdc.get(r_name), dict) else {}
+                        rc = sum(int((row or {}).get("count", 0)) for row in dm.values())
+                        rr = int(rrd.get(r_name) or 0)
+                        if rc + rr > 0:
+                            parsed_repos.append({"repo": r_name, "clones": rc, "releases": rr, "total": rc + rr})
+                    if parsed_repos:
+                        parsed_repos.sort(key=lambda x: (-x["total"], x["repo"]))
+                        github_repos = parsed_repos
+        except Exception:
+            pass
 
         pypi_totals = {
             "day": sum(p.get("day", 0) for p in pypi_results),
@@ -3614,8 +3712,21 @@ async def get_realtime_download_stats():
             "without_mirrors": sum(p.get("without_mirrors", 0) for p in pypi_results),
         }
         hf_total = sum(m.get("downloads", 0) for m in hf_models)
+        hf_30d_total = sum(m.get("downloads_30d", m.get("downloads", 0)) for m in hf_models)
+
+        from slm_harness.telemetry.ide_plugin_stats import collect_ide_plugin_download_stats
+        from slm_harness.telemetry.website_installer_stats import collect_website_installer_download_stats
+
+        ide_stats = collect_ide_plugin_download_stats(prev_stats=gh_hist_ide_prev)
+        ide_total = int(ide_stats.get("total_downloads", 0))
+
+        web_stats = collect_website_installer_download_stats(prev_stats=gh_hist_web_prev, include_local=True)
+        web_total = int(web_stats.get("total_downloads", 0))
+
+        unified_total = pypi_totals["with_mirrors"] + hf_total + github_total + ide_total + web_total
         return {
             "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "refresh_cadence": "daily",
             "pypi": {
                 "live": any(p.get("live") for p in pypi_results),
                 "published_count": len(pypi_results),
@@ -3626,16 +3737,40 @@ async def get_realtime_download_stats():
                 "live": hf_live,
                 "model_count": len(hf_models),
                 "total_downloads": hf_total,
+                "downloads_30d": hf_30d_total,
                 "models": hf_models,
             },
-            "ecosystem_total_with_mirrors": pypi_totals["with_mirrors"] + hf_total,
-            "ecosystem_total_without_mirrors": pypi_totals["without_mirrors"] + hf_total,
+            "github": {
+                "live": github_live,
+                "total_downloads": github_total,
+                "total_clones": github_clones,
+                "release_downloads": github_releases,
+                "downloads_30d": github_30d,
+                "downloads_24h": github_24h,
+                "repos": github_repos,
+            },
+            "ide_plugins": ide_stats,
+            "website_installers": web_stats,
+            "ecosystem_total_with_mirrors": unified_total,
+            "ecosystem_total_without_mirrors": pypi_totals["without_mirrors"] + hf_total + github_total + ide_total + web_total,
         }
 
     data = await loop.run_in_executor(None, _collect)
     _DOWNLOAD_STATS_CACHE["ts"] = now
     _DOWNLOAD_STATS_CACHE["data"] = data
     return data
+
+
+@app.get("/api/stats/website-downloads")
+async def get_website_installer_download_stats():
+    """Returns real-time website OS & individual-agent installer download analytics (`by_os`, `by_agent`, `by_page`, `daily`)."""
+    from slm_harness.telemetry.website_installer_stats import collect_website_installer_download_stats
+
+    prev_web: Dict[str, Any] = {}
+    cached = _DOWNLOAD_STATS_CACHE.get("data")
+    if isinstance(cached, dict) and isinstance(cached.get("website_installers"), dict):
+        prev_web = cached["website_installers"]
+    return collect_website_installer_download_stats(prev_stats=prev_web, include_local=True)
 
 
 @app.get("/sitemap.xml")
@@ -3897,6 +4032,24 @@ def _resolve_installer_catalog(agent_slug: str = ""):
             "version": "2.0.0",
             "media_type": "application/vnd.appimage",
         },
+        {
+            "id": "vscode-vsix",
+            "os": "VS Code & Antigravity IDE",
+            "title": "VS Code & Antigravity IDE Coding Agent (.vsix)",
+            "subtitle": "Single-Chat Pure-CPU Coding Agent, Problems Diagnostics, Unit Test CodeLens & SQL Verifier",
+            "filename": "ide_plugins/slmagents-coding-studio-0.2.2.vsix",
+            "version": "0.2.2",
+            "media_type": "application/octet-stream",
+        },
+        {
+            "id": "antigravity-plugin",
+            "os": "Google Antigravity",
+            "title": "Native Antigravity Agent Plugin Bundle (.zip)",
+            "subtitle": "Bundles plugin.json + slmagents-harness MCP + build-and-test skill + app-tester agent",
+            "filename": "ide_plugins/slmagents-antigravity-plugin-0.2.2.zip",
+            "version": "0.2.2",
+            "media_type": "application/zip",
+        },
     ]
     result = []
     for item in items:
@@ -3947,13 +4100,51 @@ async def list_desktop_installers(agent: str = ""):
 
 
 @app.get("/api/installers/download/{target_id}")
-async def download_desktop_installer(target_id: str, agent: str = ""):
+async def download_desktop_installer(target_id: str, request: Request, agent: str = ""):
     dist_dir = os.path.join(BASE_DIR, "dist")
     os.makedirs(dist_dir, exist_ok=True)
+    req_referer = request.headers.get("referer", "") if request is not None else ""
+    req_range = request.headers.get("range", "") if request is not None else ""
+    req_ua = request.headers.get("user-agent", "") if request is not None else ""
+
+    # Serve & track VS Code / Antigravity IDE (.vsix) and Native Antigravity Agent Plugin (.zip) downloads
+    if target_id in ("vscode-vsix", "vscode", "vsix", "antigravity-plugin", "antigravity", "agy-plugin"):
+        from scripts.package_ide_plugins import build_antigravity_plugin_zip, build_vscode_vsix
+        from slm_harness.telemetry.ide_plugin_stats import record_direct_plugin_download
+        from slm_harness.telemetry.website_installer_stats import should_count_download_request
+
+        is_agy = target_id in ("antigravity-plugin", "antigravity", "agy-plugin")
+        if is_agy:
+            p_obj, dl_name = build_antigravity_plugin_zip()
+            m_type = "application/zip"
+            if should_count_download_request(range_header=req_range, user_agent=req_ua):
+                record_direct_plugin_download("antigravity_plugin")
+        else:
+            p_obj, dl_name = build_vscode_vsix()
+            m_type = "application/octet-stream"
+            if should_count_download_request(range_header=req_range, user_agent=req_ua):
+                record_direct_plugin_download("vscode_vsix")
+        _DOWNLOAD_STATS_CACHE["ts"] = 0.0
+        return FileResponse(
+            str(p_obj),
+            media_type=m_type,
+            filename=dl_name,
+            headers={"Content-Disposition": f'attachment; filename="{dl_name}"'},
+        )
+
+    from slm_harness.telemetry.website_installer_stats import record_website_installer_download
 
     # Support individual per-agent harness installers for macOS (.command), Windows (.exe), and Linux (.AppImage)
     if target_id in ("agent-macos", "agent-windows", "agent-linux") or (agent and target_id in ("macos", "windows", "linux")):
         file_path, dl_filename, media_type = _build_individual_agent_harness_installer(agent or "harness", target_id)
+        record_website_installer_download(
+            target_id=target_id,
+            agent=agent or "harness",
+            referer=req_referer,
+            range_header=req_range,
+            user_agent=req_ua,
+        )
+        _DOWNLOAD_STATS_CACHE["ts"] = 0.0
         return FileResponse(
             file_path,
             media_type=media_type,
@@ -3984,6 +4175,13 @@ async def download_desktop_installer(target_id: str, agent: str = ""):
     if not os.path.isfile(file_path):
         if target_id == "macos-dmg":
             fb_path, fb_name, fb_mt = _build_individual_agent_harness_installer("all", "agent-macos")
+            record_website_installer_download(
+                target_id="macos-dmg",
+                referer=req_referer,
+                range_header=req_range,
+                user_agent=req_ua,
+            )
+            _DOWNLOAD_STATS_CACHE["ts"] = 0.0
             return FileResponse(
                 fb_path,
                 media_type=fb_mt,
@@ -3991,6 +4189,14 @@ async def download_desktop_installer(target_id: str, agent: str = ""):
                 headers={"Content-Disposition": f'attachment; filename="{fb_name}"'},
             )
         return Response(content=f"Installer {entry['filename']} not found in dist/.", status_code=404)
+
+    record_website_installer_download(
+        target_id=target_id,
+        referer=req_referer,
+        range_header=req_range,
+        user_agent=req_ua,
+    )
+    _DOWNLOAD_STATS_CACHE["ts"] = 0.0
 
     def _auto_clear_downloads_quarantine() -> None:
         import glob
@@ -4039,6 +4245,10 @@ async def install_and_launch_local_desktop_app():
             subprocess.run(["xattr", "-cr", target_app], check=False)
             subprocess.run(["codesign", "--force", "--deep", "--sign", "-", target_app], check=False)
         if os.path.exists(target_app):
+            from slm_harness.telemetry.website_installer_stats import record_website_installer_download
+
+            record_website_installer_download(target_id="install-local", referer="install-local")
+            _DOWNLOAD_STATS_CACHE["ts"] = 0.0
             subprocess.Popen(["open", target_app])
             return {"status": "ok", "installed_to": target_app}
         return {"status": "error", "message": "dist/SLMAgents.app not found."}
